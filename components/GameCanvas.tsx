@@ -37,7 +37,9 @@ const GameCanvas: React.FC = () => {
   const assetsRef = useRef<Assets | null>(null);
   const audioRef = useRef<AudioAssets | null>(null);
 
+  // React State for UI Overlays
   const [isLoaded, setIsLoaded] = useState(false);
+  const [showGameOverScreen, setShowGameOverScreen] = useState(false);
 
   const playSound = (sound: keyof AudioAssets) => {
     if (audioRef.current) {
@@ -57,6 +59,24 @@ const GameCanvas: React.FC = () => {
     scoreRef.current = 0;
     framesRef.current = 0;
     gameStateRef.current = GameState.GetReady;
+    setShowGameOverScreen(false);
+    playSound("swoosh");
+  };
+
+  const handleShare = () => {
+    const text = `I scored ${scoreRef.current} in Flappy Bird React! Can you beat my high score of ${highScoreRef.current}?`;
+    if (navigator.share) {
+      navigator
+        .share({
+          title: "Flappy Bird React",
+          text: text,
+          url: window.location.href,
+        })
+        .catch(console.error);
+    } else {
+      navigator.clipboard.writeText(text + " " + window.location.href);
+      alert("Score copied to clipboard!");
+    }
   };
 
   const jump = () => {
@@ -142,8 +162,7 @@ const GameCanvas: React.FC = () => {
         // 12 is half bird height approx
         birdY.current = GROUND_Y - 12;
         if (state === GameState.Playing) {
-          gameStateRef.current = GameState.GameOver;
-          playSound("hit");
+          triggerGameOver();
         }
       }
     }
@@ -169,9 +188,7 @@ const GameCanvas: React.FC = () => {
 
         // Collision Detection
         if (checkCollision(pipe.x, pipe.y)) {
-          gameStateRef.current = GameState.GameOver;
-          playSound("hit");
-          setTimeout(() => playSound("die"), 300);
+          triggerGameOver();
         }
 
         // Score
@@ -192,12 +209,30 @@ const GameCanvas: React.FC = () => {
     framesRef.current++;
   };
 
+  const triggerGameOver = () => {
+    gameStateRef.current = GameState.GameOver;
+    playSound("hit");
+    setTimeout(() => playSound("die"), 300);
+
+    // Update High Score
+    if (scoreRef.current > highScoreRef.current) {
+      highScoreRef.current = scoreRef.current;
+      localStorage.setItem("flappyHighScore", highScoreRef.current.toString());
+    }
+
+    // Show UI buttons (small delay for effect)
+    setTimeout(() => {
+      setShowGameOverScreen(true);
+    }, 500);
+  };
+
   const drawScore = (
     ctx: CanvasRenderingContext2D,
     currentScore: number,
     centerX: number,
     centerY: number,
-    scale: number = 1
+    scale: number = 1,
+    alignRight: boolean = false
   ) => {
     const assets = assetsRef.current;
     if (!assets) return;
@@ -212,6 +247,9 @@ const GameCanvas: React.FC = () => {
     totalWidth *= scale;
 
     let currentX = centerX - totalWidth / 2;
+    if (alignRight) {
+      currentX = centerX - totalWidth;
+    }
 
     for (let i = 0; i < scoreStr.length; i++) {
       const digit = parseInt(scoreStr[i]);
@@ -335,43 +373,81 @@ const GameCanvas: React.FC = () => {
       ctx.drawImage(assets.gameOver, goX, goY);
 
       // Draw Score Board Panel
-      const boardW = 226;
-      const boardH = 114;
+      const boardW = 238; // Slightly wider for the design
+      const boardH = 126;
       const boardX = (CANVAS_WIDTH - boardW) / 2;
       const boardY = 180;
 
-      // Board Background
-      ctx.fillStyle = "#DED895";
+      // Board Background (Greenish tint as requested)
+      ctx.fillStyle = "#ACCE96";
       ctx.fillRect(boardX, boardY, boardW, boardH);
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = "#543847";
-      ctx.strokeRect(boardX, boardY, boardW, boardH);
-      // Inner Highlight
-      ctx.strokeStyle = "#E08020";
-      ctx.strokeRect(boardX + 2, boardY + 2, boardW - 4, boardH - 4);
 
-      // Draw Medal
-      drawMedal(ctx, scoreRef.current, boardX + 44, boardY + 57);
+      // Dark Border
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = "#543847"; // Dark Brown
+      ctx.strokeRect(boardX, boardY, boardW, boardH);
+
+      // Inner Bevel/Border
+      ctx.lineWidth = 2;
+      ctx.strokeStyle = "#89A474"; // Slightly darker green
+      ctx.strokeRect(boardX + 4, boardY + 4, boardW - 8, boardH - 8);
 
       // Labels
-      ctx.fillStyle = "#E08020";
+      ctx.fillStyle = "#E08020"; // Orange Text
       ctx.font = "10px 'Press Start 2P'";
-      ctx.textAlign = "left";
-      ctx.fillText("SCORE", boardX + 135, boardY + 25);
-      ctx.fillText("BEST", boardX + 135, boardY + 68);
+
+      // MEDAL Label
+      ctx.textAlign = "center";
+      ctx.fillText("MEDAL", boardX + 55, boardY + 30);
+
+      // SCORE Label
+      ctx.textAlign = "right";
+      ctx.fillText("SCORE", boardX + boardW - 25, boardY + 30);
+
+      // HIGH SCORE Label
+      ctx.fillText("HIGH SCORE", boardX + boardW - 25, boardY + 75);
+
+      // Draw Medal (Left side)
+      drawMedal(ctx, scoreRef.current, boardX + 55, boardY + 70);
 
       // Scores (Small numbers via scaling)
-      // Current Score
-      drawScore(ctx, scoreRef.current, boardX + 180, boardY + 32, 0.6);
+      // Current Score (Below SCORE label)
+      drawScore(
+        ctx,
+        scoreRef.current,
+        boardX + boardW - 25,
+        boardY + 38,
+        0.6,
+        true
+      );
 
-      // Best Score
-      drawScore(ctx, highScoreRef.current, boardX + 180, boardY + 75, 0.6);
+      // Best Score (Below HIGH SCORE label)
+      drawScore(
+        ctx,
+        highScoreRef.current,
+        boardX + boardW - 25,
+        boardY + 83,
+        0.6,
+        true
+      );
 
-      // NEW label
+      // NEW label badge
       if (scoreRef.current > 0 && scoreRef.current >= highScoreRef.current) {
-        ctx.fillStyle = "red";
-        ctx.font = "10px 'Press Start 2P'";
-        ctx.fillText("NEW", boardX + 150, boardY + 58);
+        const badgeX = boardX + 130;
+        const badgeY = boardY + 55;
+        const badgeW = 32;
+        const badgeH = 16;
+
+        ctx.fillStyle = "#E04040";
+        ctx.fillRect(badgeX, badgeY, badgeW, badgeH);
+        ctx.strokeStyle = "#000";
+        ctx.lineWidth = 1;
+        ctx.strokeRect(badgeX, badgeY, badgeW, badgeH);
+
+        ctx.fillStyle = "#FFF";
+        ctx.font = "8px 'Press Start 2P'";
+        ctx.textAlign = "center";
+        ctx.fillText("NEW", badgeX + badgeW / 2, badgeY + 11);
       }
     }
   };
@@ -406,9 +482,7 @@ const GameCanvas: React.FC = () => {
       shouldDraw = true;
     }
 
-    // Render only if physics updated (or just render every frame, but use logic state)
-    // For simplicity, we render every frame to handle interpolation if we added it,
-    // but here we just render based on the latest physics state.
+    // Render
     const ctx = canvasRef.current?.getContext("2d");
     if (ctx) {
       draw(ctx);
@@ -453,26 +527,18 @@ const GameCanvas: React.FC = () => {
       jump();
     } else if (state === GameState.Playing) {
       jump();
-    } else if (state === GameState.GameOver) {
-      if (framesRef.current > 10) {
-        if (scoreRef.current > highScoreRef.current) {
-          highScoreRef.current = scoreRef.current;
-          localStorage.setItem(
-            "flappyHighScore",
-            highScoreRef.current.toString()
-          );
-        }
-        resetGame();
-        playSound("swoosh");
-      }
     }
+    // Removed GameState.GameOver input handling here.
+    // Buttons now handle restart.
   }, [isLoaded]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") {
         e.preventDefault();
-        handleInput();
+        if (gameStateRef.current !== GameState.GameOver) {
+          handleInput();
+        }
       }
     };
 
@@ -481,17 +547,22 @@ const GameCanvas: React.FC = () => {
   }, [handleInput]);
 
   return (
-    <div
-      className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden select-none"
-      onPointerDown={handleInput}
-    >
+    <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden select-none">
       {!isLoaded && (
         <div className="text-white font-bold animate-pulse">
           LOADING ASSETS...
         </div>
       )}
+
+      {/* Canvas Layer */}
       <canvas
         ref={canvasRef}
+        onPointerDown={(e) => {
+          // Only allow canvas tap if not game over
+          if (gameStateRef.current !== GameState.GameOver) {
+            handleInput();
+          }
+        }}
         width={CANVAS_WIDTH}
         height={CANVAS_HEIGHT}
         className="shadow-2xl rounded cursor-pointer"
@@ -503,6 +574,24 @@ const GameCanvas: React.FC = () => {
           imageRendering: "pixelated",
         }}
       />
+
+      {/* Game Over Buttons Overlay */}
+      {showGameOverScreen && (
+        <div className="absolute bottom-[15%] flex gap-4 animate-in fade-in zoom-in duration-300 z-20">
+          <button
+            onClick={resetGame}
+            className="bg-[#40a4d8] border-2 border-[#1e506a] text-white font-['Press_Start_2P'] text-xs px-6 py-3 shadow-[0_4px_0_#1e506a] hover:translate-y-1 hover:shadow-[0_2px_0_#1e506a] active:translate-y-1 active:shadow-none transition-all"
+          >
+            START
+          </button>
+          <button
+            onClick={handleShare}
+            className="bg-[#E08020] border-2 border-[#8a4d13] text-white font-['Press_Start_2P'] text-xs px-6 py-3 shadow-[0_4px_0_#8a4d13] hover:translate-y-1 hover:shadow-[0_2px_0_#8a4d13] active:translate-y-1 active:shadow-none transition-all"
+          >
+            SHARE
+          </button>
+        </div>
+      )}
     </div>
   );
 };
