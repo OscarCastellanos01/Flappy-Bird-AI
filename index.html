@@ -8,14 +8,24 @@
     <title>Flappy Bird React</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+    <!-- SQLite WASM Library -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.8.0/sql-wasm.js"></script>
     <style>
       body {
         overscroll-behavior: none;
         touch-action: none;
         font-family: 'Press Start 2P', cursive;
       }
-      /* Custom font for score to look more like the original if needed, 
-         but Press Start 2P is a good retro fallback */
+      /* Custom scrollbar for leaderboard */
+      ::-webkit-scrollbar {
+        width: 8px;
+      }
+      ::-webkit-scrollbar-track {
+        background: #D0E8B0; 
+      }
+      ::-webkit-scrollbar-thumb {
+        background: #543847; 
+      }
     </style>
   <script type="importmap">
 {
@@ -26,11 +36,10 @@
   }
 }
 </script>
-<link rel="stylesheet" href="/index.css">
 </head>
   <body>
     <noscript>You need to enable JavaScript to run this app.</noscript>
     <div id="root"></div>
-  <script type="module" src="/index.tsx"></script>
-</body>
+    <script type="module" src="/index.tsx"></script>
+  </body>
 </html>

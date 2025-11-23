@@ -1,6 +1,18 @@
 import React, { useRef, useEffect, useState, useCallback } from "react";
-import { Assets, AudioAssets, GameState, PipeData } from "../types";
+import {
+  Assets,
+  AudioAssets,
+  GameState,
+  PipeData,
+  LeaderboardEntry,
+} from "../types";
 import { loadImages, loadAudio } from "../services/assetLoader";
+import {
+  initDatabase,
+  addScore,
+  getLeaderboard,
+  renameUser,
+} from "../services/database";
 import {
   CANVAS_WIDTH,
   CANVAS_HEIGHT,
@@ -40,6 +52,14 @@ const GameCanvas: React.FC = () => {
   // React State for UI Overlays
   const [isLoaded, setIsLoaded] = useState(false);
   const [showGameOverScreen, setShowGameOverScreen] = useState(false);
+  const [showLeaderboard, setShowLeaderboard] = useState(false);
+  const [leaderboardData, setLeaderboardData] = useState<LeaderboardEntry[]>(
+    []
+  );
+
+  // Input State
+  const [playerName, setPlayerName] = useState("");
+  const [scoreSubmitted, setScoreSubmitted] = useState(false);
 
   const playSound = (sound: keyof AudioAssets) => {
     if (audioRef.current) {
@@ -60,6 +80,15 @@ const GameCanvas: React.FC = () => {
     framesRef.current = 0;
     gameStateRef.current = GameState.GetReady;
     setShowGameOverScreen(false);
+    setShowLeaderboard(false);
+    // Do not reset scoreSubmitted if name is saved, but we need to reset the UI state for the next run logic if needed
+    // Actually, we keep scoreSubmitted true if a user is logged in to hide input.
+    const savedName = localStorage.getItem("flappyUserName");
+    if (savedName) {
+      setScoreSubmitted(true);
+    } else {
+      setScoreSubmitted(false);
+    }
     playSound("swoosh");
   };
 
@@ -77,6 +106,42 @@ const GameCanvas: React.FC = () => {
       navigator.clipboard.writeText(text + " " + window.location.href);
       alert("Score copied to clipboard!");
     }
+  };
+
+  const handleSaveScore = async () => {
+    if (!playerName.trim()) {
+      alert("Please enter a name!");
+      return;
+    }
+    const name = playerName.trim().substring(0, 10).toUpperCase();
+
+    // Check if this is a rename operation
+    const oldName = localStorage.getItem("flappyUserName");
+    if (oldName && oldName !== name) {
+      await renameUser(oldName, name);
+    }
+
+    localStorage.setItem("flappyUserName", name); // Persist name
+    await addScore(name, scoreRef.current);
+    setScoreSubmitted(true);
+    fetchLeaderboard();
+  };
+
+  const enableEditMode = () => {
+    // Allow user to edit the existing name
+    setScoreSubmitted(false);
+  };
+
+  const fetchLeaderboard = async () => {
+    const data = await getLeaderboard(10);
+    setLeaderboardData(data);
+  };
+
+  const toggleLeaderboard = () => {
+    if (!showLeaderboard) {
+      fetchLeaderboard();
+    }
+    setShowLeaderboard(!showLeaderboard);
   };
 
   const jump = () => {
@@ -209,15 +274,27 @@ const GameCanvas: React.FC = () => {
     framesRef.current++;
   };
 
-  const triggerGameOver = () => {
+  const triggerGameOver = async () => {
     gameStateRef.current = GameState.GameOver;
     playSound("hit");
     setTimeout(() => playSound("die"), 300);
 
-    // Update High Score
+    // Update High Score (Local)
     if (scoreRef.current > highScoreRef.current) {
       highScoreRef.current = scoreRef.current;
       localStorage.setItem("flappyHighScore", highScoreRef.current.toString());
+    }
+
+    // Check for saved user and Auto-Save score
+    const savedName = localStorage.getItem("flappyUserName");
+    if (savedName) {
+      await addScore(savedName, scoreRef.current);
+      setPlayerName(savedName);
+      setScoreSubmitted(true);
+      fetchLeaderboard();
+    } else {
+      setScoreSubmitted(false);
+      setPlayerName("");
     }
 
     // Show UI buttons (small delay for effect)
@@ -369,16 +446,16 @@ const GameCanvas: React.FC = () => {
     } else if (gameStateRef.current === GameState.GameOver) {
       // Draw Game Over Text
       const goX = (CANVAS_WIDTH - assets.gameOver.width) / 2;
-      const goY = 80;
+      const goY = 60; // Moved up slightly to fit input
       ctx.drawImage(assets.gameOver, goX, goY);
 
       // Draw Score Board Panel
       const boardW = 238; // Slightly wider for the design
       const boardH = 126;
       const boardX = (CANVAS_WIDTH - boardW) / 2;
-      const boardY = 180;
+      const boardY = 150; // Moved up
 
-      // Board Background (Greenish tint as requested)
+      // Board Background
       ctx.fillStyle = "#ACCE96";
       ctx.fillRect(boardX, boardY, boardW, boardH);
 
@@ -468,21 +545,18 @@ const GameCanvas: React.FC = () => {
     // Fixed time step: 1000ms / 60fps = 16.666ms
     const fixedTimeStep = 1000 / 60;
 
-    // Prevent "spiral of death" if browser hangs (cap accumulator)
     if (accumulatorRef.current > 250) {
       accumulatorRef.current = 250;
     }
 
     let shouldDraw = false;
 
-    // Update physics in fixed steps
     while (accumulatorRef.current >= fixedTimeStep) {
       updatePhysics();
       accumulatorRef.current -= fixedTimeStep;
       shouldDraw = true;
     }
 
-    // Render
     const ctx = canvasRef.current?.getContext("2d");
     if (ctx) {
       draw(ctx);
@@ -498,12 +572,12 @@ const GameCanvas: React.FC = () => {
 
     const init = async () => {
       try {
+        await initDatabase(); // Init SQLite
         assetsRef.current = await loadImages();
         audioRef.current = loadAudio();
         setIsLoaded(true);
         gameStateRef.current = GameState.GetReady;
 
-        // Start Loop
         requestRef.current = requestAnimationFrame(loop);
       } catch (e) {
         console.error("Failed to init game", e);
@@ -519,6 +593,7 @@ const GameCanvas: React.FC = () => {
   // Handle Inputs
   const handleInput = useCallback(() => {
     if (!isLoaded) return;
+    if (showLeaderboard) return; // Disable game input when leaderboard is open
 
     const state = gameStateRef.current;
 
@@ -528,13 +603,13 @@ const GameCanvas: React.FC = () => {
     } else if (state === GameState.Playing) {
       jump();
     }
-    // Removed GameState.GameOver input handling here.
-    // Buttons now handle restart.
-  }, [isLoaded]);
+  }, [isLoaded, showLeaderboard]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.code === "Space") {
+        if (gameStateRef.current === GameState.GameOver && showLeaderboard)
+          return;
         e.preventDefault();
         if (gameStateRef.current !== GameState.GameOver) {
           handleInput();
@@ -544,13 +619,13 @@ const GameCanvas: React.FC = () => {
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [handleInput]);
+  }, [handleInput, showLeaderboard]);
 
   return (
     <div className="relative w-full h-full flex items-center justify-center bg-gray-900 overflow-hidden select-none">
       {!isLoaded && (
         <div className="text-white font-bold animate-pulse">
-          LOADING ASSETS...
+          LOADING ASSETS & DB...
         </div>
       )}
 
@@ -558,7 +633,6 @@ const GameCanvas: React.FC = () => {
       <canvas
         ref={canvasRef}
         onPointerDown={(e) => {
-          // Only allow canvas tap if not game over
           if (gameStateRef.current !== GameState.GameOver) {
             handleInput();
           }
@@ -575,21 +649,105 @@ const GameCanvas: React.FC = () => {
         }}
       />
 
-      {/* Game Over Buttons Overlay */}
-      {showGameOverScreen && (
-        <div className="absolute bottom-[15%] flex gap-4 animate-in fade-in zoom-in duration-300 z-20">
-          <button
-            onClick={resetGame}
-            className="bg-[#40a4d8] border-2 border-[#1e506a] text-white font-['Press_Start_2P'] text-xs px-6 py-3 shadow-[0_4px_0_#1e506a] hover:translate-y-1 hover:shadow-[0_2px_0_#1e506a] active:translate-y-1 active:shadow-none transition-all"
-          >
-            START
-          </button>
-          <button
-            onClick={handleShare}
-            className="bg-[#E08020] border-2 border-[#8a4d13] text-white font-['Press_Start_2P'] text-xs px-6 py-3 shadow-[0_4px_0_#8a4d13] hover:translate-y-1 hover:shadow-[0_2px_0_#8a4d13] active:translate-y-1 active:shadow-none transition-all"
-          >
-            SHARE
-          </button>
+      {/* Game Over UI Overlay */}
+      {showGameOverScreen && !showLeaderboard && (
+        <div className="absolute bottom-[10%] w-[80%] max-w-[280px] flex flex-col items-center animate-in fade-in zoom-in duration-300 z-20">
+          {/* Score Input or Saved Message */}
+          {!scoreSubmitted ? (
+            <div className="flex gap-2 mb-4 w-full">
+              <input
+                type="text"
+                maxLength={10}
+                placeholder="NAME"
+                value={playerName}
+                onChange={(e) => setPlayerName(e.target.value.toUpperCase())}
+                className="flex-1 bg-[#D0E8B0] border-2 border-[#543847] text-[#543847] p-2 font-['Press_Start_2P'] text-xs outline-none uppercase placeholder-[#89A474]"
+              />
+              <button
+                onClick={handleSaveScore}
+                className="bg-[#E08020] border-2 border-[#8a4d13] text-white font-['Press_Start_2P'] text-xs px-2 shadow-[0_4px_0_#8a4d13] active:translate-y-1 active:shadow-none"
+              >
+                OK
+              </button>
+            </div>
+          ) : (
+            <div className="mb-4 w-full flex flex-col items-center">
+              <div className="text-[#D0E8B0] font-['Press_Start_2P'] text-xs text-shadow-black mb-2">
+                SAVED AS {playerName}!
+              </div>
+              <button
+                onClick={enableEditMode}
+                className="text-[#E08020] text-[10px] underline hover:text-[#f6d124] font-['Press_Start_2P']"
+              >
+                EDIT NAME
+              </button>
+            </div>
+          )}
+
+          <div className="flex gap-2 w-full justify-center">
+            <button
+              onClick={resetGame}
+              className="bg-[#40a4d8] border-2 border-[#1e506a] text-white font-['Press_Start_2P'] text-xs px-4 py-3 shadow-[0_4px_0_#1e506a] hover:translate-y-1 hover:shadow-[0_2px_0_#1e506a] active:translate-y-1 active:shadow-none transition-all flex-1"
+            >
+              START
+            </button>
+            <button
+              onClick={toggleLeaderboard}
+              className="bg-[#f6d124] border-2 border-[#d48619] text-white font-['Press_Start_2P'] text-xs px-4 py-3 shadow-[0_4px_0_#d48619] hover:translate-y-1 hover:shadow-[0_2px_0_#d48619] active:translate-y-1 active:shadow-none transition-all"
+              title="Leaderboard"
+            >
+              RANK
+            </button>
+            <button
+              onClick={handleShare}
+              className="bg-[#E08020] border-2 border-[#8a4d13] text-white font-['Press_Start_2P'] text-xs px-4 py-3 shadow-[0_4px_0_#8a4d13] hover:translate-y-1 hover:shadow-[0_2px_0_#8a4d13] active:translate-y-1 active:shadow-none transition-all"
+            >
+              SHARE
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Leaderboard Modal */}
+      {showLeaderboard && (
+        <div className="absolute inset-0 bg-black/60 z-30 flex items-center justify-center p-4">
+          <div className="bg-[#D0E8B0] border-4 border-[#543847] p-4 w-full max-w-[320px] rounded relative shadow-2xl">
+            <div className="flex justify-between items-center mb-4">
+              <h2 className="text-[#E08020] font-['Press_Start_2P'] text-sm drop-shadow-sm">
+                TOP 10
+              </h2>
+            </div>
+
+            <div className="space-y-2 mb-4 max-h-[300px] overflow-y-auto">
+              {leaderboardData.length === 0 ? (
+                <div className="text-center text-[#543847] text-xs font-['Press_Start_2P'] py-4">
+                  No scores yet!
+                </div>
+              ) : (
+                leaderboardData.map((entry, idx) => (
+                  <div
+                    key={entry.id}
+                    className="flex justify-between text-[10px] font-['Press_Start_2P'] text-[#543847] border-b border-[#89A474] pb-2"
+                  >
+                    <span className="w-6 text-right mr-2">{idx + 1}.</span>
+                    <span className="flex-1 text-left truncate">
+                      {entry.name}
+                    </span>
+                    <span className="text-[#E04040]">{entry.score}</span>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div className="flex justify-center">
+              <button
+                onClick={toggleLeaderboard}
+                className="bg-[#40a4d8] border-2 border-[#1e506a] text-white font-['Press_Start_2P'] text-xs px-4 py-2 shadow-[0_4px_0_#1e506a] active:translate-y-1 active:shadow-none"
+              >
+                CLOSE
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

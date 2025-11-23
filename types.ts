@@ -1,9 +1,8 @@
-
 export enum GameState {
-  Loading = 'LOADING',
-  GetReady = 'GET_READY',
-  Playing = 'PLAYING',
-  GameOver = 'GAME_OVER',
+  Loading = "LOADING",
+  GetReady = "GET_READY",
+  Playing = "PLAYING",
+  GameOver = "GAME_OVER",
 }
 
 export interface PipeData {
@@ -29,4 +28,17 @@ export interface AudioAssets {
   die: HTMLAudioElement;
   point: HTMLAudioElement;
   swoosh: HTMLAudioElement;
+}
+
+export interface LeaderboardEntry {
+  id: number;
+  name: string;
+  score: number;
+  date: string;
+}
+
+declare global {
+  interface Window {
+    initSqlJs: (config: any) => Promise<any>;
+  }
 }
